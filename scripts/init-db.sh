@@ -4,7 +4,6 @@ set -e
 SQLCMD="/opt/mssql-tools18/bin/sqlcmd"
 SERVER="${SQL_SERVER:-sqlserver}"
 PASS="${SA_PASSWORD}"
-TSQLT_VERSION="v1.0.8083.3529"
 TSQLT_CLASS_SQL="/reports/tSQLt.class.sql"
 
 run_sql() {
@@ -40,15 +39,13 @@ for f in /sql/etl/usp_StageDepartments.sql \
     run_sql -d HRMigration -i "$f"
 done
 
-echo "==> Downloading tSQLt ${TSQLT_VERSION}..."
+echo "==> Downloading tSQLt..."
 if [ ! -f "${TSQLT_CLASS_SQL}" ]; then
     TSQLT_ZIP="/tmp/tSQLt.zip"
-    wget -q "https://github.com/tSQLt-org/tSQLt/releases/download/${TSQLT_VERSION}/tSQLt_${TSQLT_VERSION#v}.zip" \
-         -O "${TSQLT_ZIP}"
-    mkdir -p /tmp/tSQLt
-    unzip -qo "${TSQLT_ZIP}" -d /tmp/tSQLt
-    cp /tmp/tSQLt/tSQLt.class.sql "${TSQLT_CLASS_SQL}"
-    echo "    tSQLt downloaded."
+    wget -L -q "https://tsqlt.org/download/tsqlt/" -O "${TSQLT_ZIP}"
+    # The zip uses Windows backslash paths; use -p (pipe) to extract the root file directly
+    unzip -p "${TSQLT_ZIP}" "tSQLt.class.sql" > "${TSQLT_CLASS_SQL}"
+    echo "    tSQLt downloaded ($(wc -c < "${TSQLT_CLASS_SQL}") bytes)."
 else
     echo "    tSQLt already present, skipping download."
 fi

@@ -31,7 +31,7 @@ services:
       - ./tests:/tests:ro
       - ./scripts:/scripts:ro
       - ./reports:/reports
-    command: ["/bin/bash", "-c", "chmod +x /scripts/*.sh && /scripts/init-db.sh"]
+    command: ["/bin/bash", "/scripts/init-db.sh"]
 
   test-runner:
     build:
@@ -47,13 +47,16 @@ services:
       - ./tests:/tests:ro
       - ./scripts:/scripts:ro
       - ./reports:/reports
-    command: ["/bin/bash", "-c", "chmod +x /scripts/*.sh && /scripts/run-tests.sh"]
+    command: ["/bin/bash", "/scripts/run-tests.sh"]
 
   report-gen:
     image: mcr.microsoft.com/powershell:latest
     depends_on:
       test-runner:
         condition: service_completed_successfully
+    environment:
+      SA_PASSWORD: ${SA_PASSWORD}
+      SQL_SERVER: sqlserver
     volumes:
       - ./scripts:/scripts:ro
       - ./reports:/reports

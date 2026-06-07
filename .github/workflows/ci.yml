@@ -1,0 +1,45 @@
+name: tSQLt CI + SonarCloud
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-and-analyse:
+    name: Run tSQLt tests and analyse with SonarCloud
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # Full history required for SonarCloud blame/new-code analysis
+          fetch-depth: 0
+
+      # ── Docker Compose stack ─────────────────────────────────────────────
+      - name: Create .env for Docker Compose
+        run: |
+          echo "SA_PASSWORD=${{ secrets.SA_PASSWORD }}" > .env
+          echo "SQL_SERVER=sqlserver"                  >> .env
+
+      - name: Run full pipeline (db-init → test-runner → report-gen)
+        run: docker compose up --abort-on-container-failure
+        # db-init:    deploys schemas, downloads + installs tSQLt, deploys test classes
+        # test-runner: EXEC tSQLt.RunAll — 23 tests expected, 0 failures exits 0
+        # report-gen:  PowerShell → SqlClient → tSQLt.TestResult → JUnit + Coverage XML
+
+      - name: Show test reports
+        if: always()
+        run: |
+          echo "=== junit-results.xml ===" && cat reports/junit-results.xml || echo "(missing)"
+          echo "=== coverage.xml ===" && cat reports/coverage.xml || echo "(missing)"
+
+      # ── SonarCloud analysis ──────────────────────────────────────────────
+      - name: SonarCloud Scan
+        uses: SonarSource/sonarcloud-github-action@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # built-in, no setup needed
+          SONAR_TOKEN:  ${{ secrets.SONAR_TOKEN }}    # add in repo Settings → Secrets
+        # sonar-project.properties provides all other config

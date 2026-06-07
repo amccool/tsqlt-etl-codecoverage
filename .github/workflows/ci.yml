@@ -18,28 +18,67 @@ jobs:
           # Full history required for SonarCloud blame/new-code analysis
           fetch-depth: 0
 
+      # ── Diagnostic: confirm Docker + Compose versions on the runner ──────
+      - name: Docker version info
+        run: |
+          docker version
+          docker compose version
+
       # ── Docker Compose stack ─────────────────────────────────────────────
       - name: Create .env for Docker Compose
         run: |
           echo "SA_PASSWORD=${{ secrets.SA_PASSWORD }}" > .env
           echo "SQL_SERVER=sqlserver"                  >> .env
 
-      - name: Run full pipeline (db-init → test-runner → report-gen)
-        run: docker compose up --abort-on-container-failure
-        # db-init:    deploys schemas, downloads + installs tSQLt, deploys test classes
-        # test-runner: EXEC tSQLt.RunAll — 23 tests expected, 0 failures exits 0
-        # report-gen:  PowerShell → SqlClient → tSQLt.TestResult → JUnit + Coverage XML
+      # Run each service explicitly in dependency order.
+      # --abort-on-container-failure is not universally supported; explicit
+      # sequencing gives cleaner failure attribution in CI logs.
+      - name: Start SQL Server
+        run: docker compose up -d sqlserver
+
+      - name: Wait for SQL Server to be healthy
+        run: |
+          echo "Waiting for SQL Server healthcheck..."
+          for i in $(seq 1 24); do
+            if docker compose ps sqlserver | grep -q "healthy"; then
+              echo "SQL Server is healthy after ${i}x10s"
+              break
+            fi
+            echo "  attempt $i/24..."
+            sleep 10
+          done
+          docker compose ps sqlserver
+
+      - name: Run db-init (schema + tSQLt install + test classes)
+        run: docker compose run --rm db-init
+
+      - name: Run test-runner (tSQLt.RunAll)
+        run: docker compose run --rm test-runner
+
+      - name: Run report-gen (JUnit + Coverage XML)
+        run: |
+          docker compose run --rm \
+            -e SA_PASSWORD=${{ secrets.SA_PASSWORD }} \
+            -e SQL_SERVER=sqlserver \
+            report-gen
 
       - name: Show test reports
         if: always()
         run: |
-          echo "=== junit-results.xml ===" && cat reports/junit-results.xml || echo "(missing)"
-          echo "=== coverage.xml ===" && cat reports/coverage.xml || echo "(missing)"
+          echo "=== reports/ contents ==="
+          ls -lh reports/ || echo "(reports/ missing)"
+          echo "=== junit-results.xml ==="
+          cat reports/junit-results.xml 2>/dev/null || echo "(missing)"
+          echo "=== coverage.xml ==="
+          cat reports/coverage.xml 2>/dev/null || echo "(missing)"
+
+      - name: Stop all containers
+        if: always()
+        run: docker compose down -v
 
       # ── SonarCloud analysis ──────────────────────────────────────────────
       - name: SonarCloud Scan
         uses: SonarSource/sonarcloud-github-action@v3
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # built-in, no setup needed
-          SONAR_TOKEN:  ${{ secrets.SONAR_TOKEN }}    # add in repo Settings → Secrets
-        # sonar-project.properties provides all other config
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SONAR_TOKEN:  ${{ secrets.SONAR_TOKEN }}

@@ -1,0 +1,60 @@
+version: '3.8'
+
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      SA_PASSWORD: ${SA_PASSWORD}
+      ACCEPT_EULA: Y
+      MSSQL_PID: Developer
+    ports:
+      - "1433:1433"
+    healthcheck:
+      test: /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$$SA_PASSWORD" -Q "SELECT 1" -No
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  db-init:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.init
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+    environment:
+      SA_PASSWORD: ${SA_PASSWORD}
+      SQL_SERVER: sqlserver
+    volumes:
+      - ./sql:/sql:ro
+      - ./tests:/tests:ro
+      - ./scripts:/scripts:ro
+      - ./reports:/reports
+    command: ["/bin/bash", "-c", "chmod +x /scripts/*.sh && /scripts/init-db.sh"]
+
+  test-runner:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.init
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    environment:
+      SA_PASSWORD: ${SA_PASSWORD}
+      SQL_SERVER: sqlserver
+    volumes:
+      - ./tests:/tests:ro
+      - ./scripts:/scripts:ro
+      - ./reports:/reports
+    command: ["/bin/bash", "-c", "chmod +x /scripts/*.sh && /scripts/run-tests.sh"]
+
+  report-gen:
+    image: mcr.microsoft.com/powershell:latest
+    depends_on:
+      test-runner:
+        condition: service_completed_successfully
+    volumes:
+      - ./scripts:/scripts:ro
+      - ./reports:/reports
+    command: ["pwsh", "/scripts/convert-results.ps1"]

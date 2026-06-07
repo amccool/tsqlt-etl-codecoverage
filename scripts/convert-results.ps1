@@ -8,10 +8,10 @@
       2. Generic Coverage XML        (sonar.coverageReportPaths)
 #>
 param(
-    [string]$SqlServer      = $env:SQL_SERVER ?? "sqlserver",
-    [string]$Password       = $env:SA_PASSWORD ?? "",
-    [string]$JUnitOutput    = "/reports/junit-results.xml",
-    [string]$CoverageOutput = "/reports/coverage.xml"
+    [string]$SqlServer           = $env:SQL_SERVER ?? "sqlserver",
+    [string]$Password            = $env:SA_PASSWORD ?? "",
+    [string]$TestExecutionOutput = "/reports/junit-results.xml",
+    [string]$CoverageOutput      = "/reports/coverage.xml"
 )
 
 Set-StrictMode -Version Latest
@@ -46,39 +46,46 @@ if ($rows.Count -eq 0) {
 }
 
 # ── 1. Generic Test Execution XML ────────────────────────────────────────────
-$jUnit = [System.Xml.XmlDocument]::new()
-$jUnit.AppendChild($jUnit.CreateXmlDeclaration("1.0","UTF-8",$null)) | Out-Null
-$testsuites = $jUnit.CreateElement("testsuites")
+# SonarCloud format: <testExecutions version="1"> / <file path> / <testCase>
+# NOT JUnit (<testsuites>/<testsuite>/<testcase>) — SonarCloud rejects JUnit for this property.
+$te = [System.Xml.XmlDocument]::new()
+$te.AppendChild($te.CreateXmlDeclaration("1.0","UTF-8",$null)) | Out-Null
+$root = $te.CreateElement("testExecutions")
+$root.SetAttribute("version", "1")
+
+# Map tSQLt class names to the test file paths indexed by sonar.tests
+$classToFile = @{
+    'StageDepartmentsTests'    = 'tests/StageDepartmentsTests.sql'
+    'StageJobTitlesTests'      = 'tests/StageJobTitlesTests.sql'
+    'StageEmployeeStatusTests' = 'tests/StageEmployeeStatusTests.sql'
+    'StagePhoneNumbersTests'   = 'tests/StagePhoneNumbersTests.sql'
+    'MigrateEmployeesTests'    = 'tests/MigrateEmployeesTests.sql'
+    'MigratePayrollTests'      = 'tests/MigratePayrollTests.sql'
+}
 
 $groups = $rows | Group-Object Class
 foreach ($g in $groups) {
-    $suite = $jUnit.CreateElement("testsuite")
-    $suite.SetAttribute("name", $g.Name)
-    $suite.SetAttribute("tests", $g.Count)
-    $failCount = @($g.Group | Where-Object { $_.Result -ne 'Success' }).Count
-    $suite.SetAttribute("failures", $failCount)
-    $suite.SetAttribute("errors", 0)
-    $suite.SetAttribute("time", "0")
+    $filePath = if ($classToFile.ContainsKey($g.Name)) { $classToFile[$g.Name] } else { "tests/$($g.Name).sql" }
+    $fileEl = $te.CreateElement("file")
+    $fileEl.SetAttribute("path", $filePath)
 
     foreach ($t in $g.Group) {
-        $tc = $jUnit.CreateElement("testcase")
+        $tc = $te.CreateElement("testCase")
         $tc.SetAttribute("name", $t.TestCase)
-        $tc.SetAttribute("classname", $g.Name)
-        $tc.SetAttribute("time", "0")
+        $tc.SetAttribute("duration", "0")
 
         if ($t.Result -ne 'Success') {
-            $fail = $jUnit.CreateElement("failure")
+            $fail = $te.CreateElement("failure")
             $fail.SetAttribute("message", $t.Msg)
-            $fail.SetAttribute("type", "FAILURE")
             $tc.AppendChild($fail) | Out-Null
         }
-        $suite.AppendChild($tc) | Out-Null
+        $fileEl.AppendChild($tc) | Out-Null
     }
-    $testsuites.AppendChild($suite) | Out-Null
+    $root.AppendChild($fileEl) | Out-Null
 }
-$jUnit.AppendChild($testsuites) | Out-Null
-$jUnit.Save($JUnitOutput)
-Write-Host "JUnit results  → $JUnitOutput"
+$te.AppendChild($root) | Out-Null
+$te.Save($TestExecutionOutput)
+Write-Host "Test execution → $TestExecutionOutput  ($($rows.Count) results)"
 
 # ── 2. Generic Coverage XML ──────────────────────────────────────────────────
 $coverageMap = [ordered]@{
